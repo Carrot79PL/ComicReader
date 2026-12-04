@@ -64,7 +64,7 @@ func blurredCover(_ img: CGImage) -> CGImage {
 /// Miniatura do menu: okładka albo jej rozmyta wersja dla 18+.
 @MainActor func menuCover(_ id: String, lib: Library) -> CGImage? {
     guard let cg = lib.cover(id) else { return nil }
-    return lib.isAdult(id) ? blurredCover(cg) : cg
+    return cg
 }
 
 /// Okładka-zastępnik (gdy nie ma zapisanej miniatury): gradient z tytułem.
@@ -166,7 +166,7 @@ struct Gallery3DView: NSViewRepresentable {
         for (i, it) in items.enumerated() {
             let cover = coverFill(it.image)
             let side = SCNMaterial(); side.lightingModel = .constant; side.diffuse.contents = NSColor(white: 0.16, alpha: 1)
-            let n = ComicBook3D.make(cover: cover, name: "card-\(i)", seed: it.id.hashValue, title: it.title)
+            let n = ComicBook3D.make(cover: cover, name: "card-\(i)", seed: stableHash(it.id), title: it.title)
             let entr = SCNNode(); entr.name = "card-\(i)"            // węzeł animacji wejścia (osobny od układu motywu)
             entr.addChildNode(n)
             // odbicie w „podłodze”: lustrzana kopia całego (wygiętego) zeszytu, dzieci tego samego węzła – pochyla się razem z nim
@@ -317,6 +317,7 @@ struct GalleryGrid: View {
     }
     func toggle(_ i: Int) {
         let id = items[i].id
+        if id == hiddenFolderID { return }
         withAnimation(.snappy(duration: 0.15)) { if picked.contains(id) { picked.remove(id) } else { picked.insert(id) } }
     }
 }
@@ -352,7 +353,7 @@ struct GalleryGridCard: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selected ? AnyShapeStyle(LinearGradient(colors: Palette.blue.map { $0.opacity(0.5) }, startPoint: .topLeading, endPoint: .bottomTrailing)) : AnyShapeStyle(Color.clear)))
         .scaleEffect(selected ? 1.03 : 1).animation(.snappy(duration: 0.2), value: selected)
         .task(id: item.id + (item.blurred ? "b" : "")) {
-            let base = Library.shared.cover(item.id) ?? placeholderCover(title: item.title, seed: item.id.hashValue)
+            let base = Library.shared.cover(item.id) ?? placeholderCover(title: item.title, seed: stableHash(item.id))
             let cg = item.blurred ? blurredCover(base) : coverFill(base)
             img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
         }
@@ -383,19 +384,26 @@ struct CoverGallery: View {
     @AppStorage("library.autoAdult") private var autoAdult = false
 
     func rebuild() {
-        var list = lib.recents
         let q = query.trimmingCharacters(in: .whitespaces)
-        if !q.isEmpty { list = list.filter { $0.title.localizedCaseInsensitiveContains(q) } }
-        switch sort {
-        case .recent: break
-        case .name: list.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        func order(_ src: [RecentComic]) -> [RecentComic] {
+            var list = src
+            if !q.isEmpty { list = list.filter { $0.title.localizedCaseInsensitiveContains(q) } }
+            if sort == .name { list.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending } }
+            return list.filter { $0.fav == true } + list.filter { $0.fav != true }          // ulubione zawsze na początku
         }
-        list = list.filter { $0.fav == true } + list.filter { $0.fav != true }          // ulubione zawsze na początku
-        entries = list
+        // pozycje 18+ nie są rozmywane – leżą w osobnym „folderze” (kafelek „Ukryte pozycje”), który odsłania je na żądanie
+        let adultAll = lib.recents.filter { $0.adult == true }
+        let folder = RecentComic(id: hiddenFolderID, title: "Ukryte pozycje", page: 0, count: adultAll.count, path: nil, url: nil, adult: nil, fav: nil, date: Date())
+        entries = order(lib.recents.filter { $0.adult != true }) + (adultAll.isEmpty ? [] : [folder]) + (lib.hiddenShown ? order(adultAll) : [])
         let rel = RelativeDateTimeFormatter(); rel.locale = Locale(identifier: "pl_PL"); rel.unitsStyle = .short
         items = entries.enumerated().map { idx, r in
-            let adult = r.adult == true, hide = adult && !revealed.contains(r.id)
-            let base = idx < Self.sceneLimit ? (lib.cover(r.id) ?? placeholderCover(title: r.title, seed: r.id.hashValue)) : Self.emptyImage
+            let adult = r.adult == true, hide = false
+            if r.id == hiddenFolderID {
+                let n = adultAll.count
+                return GalleryItem(id: r.id, title: r.title, subtitle: lib.hiddenShown ? "\(n) widocznych · kliknij, aby ukryć" : "\(n) \(n == 1 ? "pozycja" : "pozycji") · kliknij, aby pokazać",
+                                   image: hiddenFolderCover(count: n, shown: lib.hiddenShown), adult: false, blurred: false, fav: false, progress: 0, page: 0, count: n)
+            }
+            let base = idx < Self.sceneLimit ? (lib.cover(r.id) ?? placeholderCover(title: r.title, seed: stableHash(r.id))) : Self.emptyImage
             let src = Vault.shared.contains(r.id) ? "w archiwum" : (r.path != nil ? "plik" : (r.url != nil ? "z sieci" : ""))
             let sub = [rel.localizedString(for: r.date, relativeTo: Date()), src, adult ? "18+" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
             return GalleryItem(id: r.id, title: r.title, subtitle: sub, image: hide ? blurredCover(base) : base, adult: adult, blurred: hide,
@@ -451,16 +459,29 @@ struct CoverGallery: View {
         }
     }
 
-    func actionBar(_ it: GalleryItem) -> some View {
+    @ViewBuilder func actionBar(_ it: GalleryItem) -> some View {
+        if it.id == hiddenFolderID {
+            Button { toggleHidden() } label: {
+                Label(lib.hiddenShown ? "Ukryj pozycje" : "Pokaż ukryte pozycje (\(it.count))", systemImage: lib.hiddenShown ? "eye.slash.fill" : "eye.fill").padding(.horizontal, 6)
+            }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.return, modifiers: [])
+        } else { itemActionBar(it) }
+    }
+    func toggleHidden() {
+        withAnimation(.snappy) { lib.hiddenShown.toggle() }
+        rebuild()
+        if let i = items.firstIndex(where: { $0.id == hiddenFolderID }) { sel = i }
+    }
+    func itemActionBar(_ it: GalleryItem) -> some View {
         HStack(spacing: 10) {
             Button { openItem(sel) } label: {
                 Label(it.page > 0 ? "Czytaj dalej" : "Otwórz", systemImage: "book.fill").padding(.horizontal, 6)
             }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.return, modifiers: [])
             HStack(spacing: 8) {
                 GalleryIconButton(icon: it.fav ? "star.fill" : "star", help: it.fav ? "Usuń z ulubionych" : "Dodaj do ulubionych", tint: .yellow, on: it.fav) { lib.toggleFav(it.id); rebuild() }
-                GalleryIconButton(icon: "18.circle", help: "Oznacz jako 18+ – okładka będzie rozmyta", tint: .red, on: it.adult) { lib.setAdult(it.id, !it.adult); revealed.remove(it.id); rebuild() }
-                if it.adult {
-                    GalleryIconButton(icon: it.blurred ? "eye" : "eye.slash", help: it.blurred ? "Odkryj okładkę (do zamknięcia programu)" : "Zasłoń okładkę") { toggleReveal(it.id) }
+                GalleryIconButton(icon: "18.circle", help: it.adult ? "Zdejmij oznaczenie 18+ (wróci do biblioteki)" : "Oznacz jako 18+ – trafi do ukrytych pozycji", tint: .red, on: it.adult) {
+                    let moving = !it.adult
+                    lib.setAdult(it.id, moving); rebuild()
+                    if moving && !lib.hiddenShown { archiveStatus = "Przeniesiono do ukrytych pozycji"; Task { try? await Task.sleep(nanoseconds: 2_200_000_000); archiveStatus = nil } }
                 }
                 GalleryIconButton(icon: "pencil", help: "Zmień nazwę") { renameItem(sel) }
                 GalleryIconButton(icon: "trash", help: "Usuń z biblioteki (Delete)", tint: .red) { confirmDelete = true }
@@ -515,6 +536,7 @@ struct CoverGallery: View {
         .onAppear { rebuild() }
         .onChange(of: lib.recents.count) { _, _ in rebuild() }
         .onChange(of: model.vaultTick) { _, _ in rebuild() }
+        .onDisappear { lib.hiddenShown = false }                                   // po wyjściu z galerii pozycje 18+ znów są ukryte
         .onChange(of: query) { _, _ in sel = 0; rebuild() }
         .onChange(of: sort) { _, _ in sel = 0; rebuild() }
         .onChange(of: theme) { _, t in if t != .grid { sel = min(sel, Self.sceneLimit - 1) } }
@@ -555,6 +577,7 @@ struct CoverGallery: View {
     }
     func openItem(_ i: Int) {
         guard entries.indices.contains(i) else { return }
+        if entries[i].id == hiddenFolderID { toggleHidden(); return }
         openRecent(entries[i], model: model, reader: reader)
     }
 }

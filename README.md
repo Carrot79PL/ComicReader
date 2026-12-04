@@ -18,8 +18,10 @@
 
 **Library · Biblioteka**
 - A 3D gallery (Cover Flow, carousel, deck, fan, shelf, grid) with photoreal comic books: curved covers, page edges, staples and a spine with the title in the dominant cover colour.
-- Generated covers for books that have none: nine layouts, with fonts, gradients and border patterns that vary per title.
-- Batch import of many books and folders at once, multi-select with group actions (18+ blur, favourites, delete).
+- Generated covers for books that have none: 15 layouts plus per-title fonts (about 40 families), gradients, border patterns and paper textures, so no two look alike.
+- Books have their own spines: six styles with a random font, edges of the pages in several finishes (cream, gilt, red or blue), and sometimes a silk ribbon.
+- Batch import of many books and folders at once, multi-select with group actions (18+, favourites, delete).
+- Titles marked 18+ are not blurred: they sit in a separate "Hidden items" folder that you open and close on demand, and that re-hides itself when you leave the gallery.
 - **Encrypted vault:** every comic you open or download is copied into one AES-256-GCM file, and the library opens from it, whatever the original source was.
 
 **Privacy · Prywatność**

@@ -3,6 +3,25 @@ import SwiftUI
 import ImageIO
 import UniformTypeIdentifiers
 
+/// Pule rodzin czcionek (tylko zainstalowane w systemie) – wspólne dla okładek i grzbietów.
+enum CoverFonts {
+    static let available = Set(NSFontManager.shared.availableFontFamilies)
+    static func pool(_ names: [String], fallback: String) -> [String] { let p = names.filter { available.contains($0) }; return p.isEmpty ? [fallback] : p }
+    static let serif = pool(["Georgia", "Baskerville", "Didot", "Palatino", "Hoefler Text", "Bodoni 72", "Cochin", "Big Caslon", "Charter", "PT Serif", "STIX Two Text"], fallback: "Times New Roman")
+    static let sans = pool(["Futura", "Avenir Next", "Optima", "Gill Sans", "Helvetica Neue", "Avenir Next Condensed", "DIN Alternate", "Trebuchet MS", "Galvji", "Verdana"], fallback: "Helvetica")
+    static let display = pool(["Copperplate", "American Typewriter", "Impact", "DIN Condensed", "Avenir Next Condensed", "Didot", "Arial Black", "Academy Engraved LET", "Phosphate", "Herculanum", "Party LET", "Luminari", "Papyrus", "Chalkduster", "Marker Felt", "Trattatello"], fallback: "Helvetica")
+    static let script = pool(["Snell Roundhand", "Apple Chancery", "Brush Script MT", "Savoye LET", "Bradley Hand", "Noteworthy"], fallback: "Georgia")
+    static let mono = pool(["American Typewriter", "Courier New", "Menlo"], fallback: "Courier")
+    static var spine: [String] { serif + sans + display + script }       // grzbiet: pełna paleta, losowana niezależnie od okładki
+}
+
+/// Stabilny hash tekstu (FNV-1a) – `hashValue` w Swifcie zmienia się przy każdym uruchomieniu.
+func stableHash(_ s: String) -> Int {
+    var h: UInt64 = 1469598103934665603
+    for b in s.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+    return Int(truncatingIfNeeded: h)
+}
+
 /// Okładka dla dokumentów tekstowych (DOC/DOCX/RTF/PDF/EPUB bez własnej okładki). Dziewięć układów (Klasyczna, Nowoczesna, Art Deco, Pulp, Bauhaus, Noir,
 /// Sunset, Memphis, Wielka Litera), a do tego niezależnie z nazwy: schemat kolorów (analogowy/komplementarny/triada), rodzaj gradientu tła (5),
 /// wzór obrysu (6) i rodzina czcionek (z trzech pul). Dzięki temu okładki różnią się czymś więcej niż kolorem i tekstem.
@@ -21,14 +40,13 @@ func typographicCover(title raw: String, author authorOverride: String? = nil, t
     for b in clean.lowercased().utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
     h ^= h >> 33; h = h &* 0xff51afd7ed558ccd; h ^= h >> 33; h = h &* 0xc4ceb9fe1a85ec53; h ^= h >> 33      // dodatkowe wymieszanie bitów: równomierny rozkład układów
     func bits(_ shift: UInt64, _ mod: UInt64) -> Int { Int((h >> shift) % mod) }
-    let tpl = forced ?? bits(8, 9)
+    let tpl = forced ?? bits(8, 15)
     let hue = CGFloat(h % 360) / 360
     let hue2 = (hue + [0.5, 0.12, 0.33][bits(16, 3)]).truncatingRemainder(dividingBy: 1)
     let gradKind = bits(20, 5), frameKind = bits(24, 6)
-    let serifPool = ["Georgia", "Baskerville", "Didot", "Palatino", "Hoefler Text", "Bodoni 72", "Cochin"]
-    let sansPool = ["Futura", "Avenir Next", "Optima", "Gill Sans", "Helvetica Neue", "Avenir Next Condensed"]
-    let displayPool = ["Copperplate", "Rockwell", "American Typewriter", "Impact", "Futura", "Avenir Next Condensed", "Didot"]
-    let serif = serifPool[bits(28, UInt64(serifPool.count))], sans = sansPool[bits(32, UInt64(sansPool.count))], display = displayPool[bits(36, UInt64(displayPool.count))]
+    let serif = CoverFonts.serif[bits(28, UInt64(CoverFonts.serif.count))], sans = CoverFonts.sans[bits(32, UInt64(CoverFonts.sans.count))], display = CoverFonts.display[bits(36, UInt64(CoverFonts.display.count))]
+    let script = CoverFonts.script[bits(44, UInt64(CoverFonts.script.count))], typewriter = CoverFonts.mono[bits(48, UInt64(CoverFonts.mono.count))]
+    let texture = bits(52, 6)
     func ns(_ s: CGFloat, _ b: CGFloat, _ a: CGFloat = 1, alt: Bool = false) -> NSColor { NSColor(hue: alt ? hue2 : hue, saturation: s, brightness: b, alpha: a).usingColorSpace(.sRGB)! }
     let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     let fW = CGFloat(W), fH = CGFloat(H)
@@ -217,6 +235,98 @@ func typographicCover(title raw: String, author authorOverride: String? = nil, t
             text(author, sans, 44, bold: true, .white, kern: 4, in: pill.insetBy(dx: 30, dy: 10), upper: true)
         }
         if !volume.isEmpty { text(volume, sans, 42, bold: true, NSColor(white: 0.06, alpha: 1), kern: 8, in: CGRect(x: 100, y: 70, width: fW - 200, height: 80)) }
+    case 9:   // Botaniczna: kremowy papier, gałązki liści i owalna kartusz z tytułem
+        background(NSColor(red: 0.96, green: 0.93, blue: 0.84, alpha: 1), NSColor(red: 0.93, green: 0.89, blue: 0.78, alpha: 1), NSColor(red: 0.90, green: 0.85, blue: 0.72, alpha: 1))
+        var rng = SeededRNG(seed: h &+ 9)
+        func leaf(_ p: CGPoint, _ ang: CGFloat, _ len: CGFloat, _ c: NSColor) {
+            ctx.saveGState(); ctx.translateBy(x: p.x, y: p.y); ctx.rotate(by: ang)
+            ctx.move(to: .zero); ctx.addQuadCurve(to: CGPoint(x: len, y: 0), control: CGPoint(x: len * 0.5, y: len * 0.34)); ctx.addQuadCurve(to: .zero, control: CGPoint(x: len * 0.5, y: -len * 0.34))
+            ctx.setFillColor(c.cgColor); ctx.fillPath()
+            ctx.move(to: .zero); ctx.addLine(to: CGPoint(x: len * 0.92, y: 0)); ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.45).cgColor); ctx.setLineWidth(2); ctx.strokePath(); ctx.restoreGState()
+        }
+        for side in [0, 1] {
+            for b in 0..<3 {
+                var p = CGPoint(x: side == 0 ? -20 : fW + 20, y: CGFloat(80 + b * 150) + CGFloat(rng.unit()) * 60)
+                var a: CGFloat = side == 0 ? 0.55 : .pi - 0.55
+                for _ in 0..<9 {
+                    let len: CGFloat = 70 + CGFloat(rng.unit()) * 40
+                    leaf(p, a + 0.7, len, ns(0.45, 0.55 + CGFloat(rng.unit()) * 0.2, 0.85, alt: rng.unit() > 0.5))
+                    leaf(p, a - 0.7, len, ns(0.45, 0.50 + CGFloat(rng.unit()) * 0.2, 0.85))
+                    p = CGPoint(x: p.x + cos(a) * 62, y: p.y + sin(a) * 62 + 14); a += (side == 0 ? 1 : -1) * 0.07
+                }
+            }
+        }
+        let oval = CGRect(x: 120, y: fH * 0.30, width: fW - 240, height: fH * 0.40)
+        ctx.setFillColor(NSColor(red: 0.99, green: 0.97, blue: 0.91, alpha: 0.96).cgColor); ctx.fillEllipse(in: oval)
+        ctx.setStrokeColor(ns(0.6, 0.35).cgColor); ctx.setLineWidth(6); ctx.strokeEllipse(in: oval); ctx.setLineWidth(1.6); ctx.strokeEllipse(in: oval.insetBy(dx: 16, dy: 16))
+        text(main, rng.unit() > 0.5 ? script : serif, 100, ns(0.7, 0.22), in: oval.insetBy(dx: 90, dy: 90), lineGap: 0.04)
+        if !author.isEmpty { text(author, serif, 46, ns(0.6, 0.30), kern: 8, in: CGRect(x: 120, y: fH * 0.74, width: fW - 240, height: 120), upper: true) }
+        if !volume.isEmpty { text(volume, serif, 40, ns(0.6, 0.30), kern: 8, in: CGRect(x: 120, y: fH * 0.20, width: fW - 240, height: 80)) }
+    case 10:  // Plakat szwajcarski: gigantyczna cyfra/litera, grube belki, tytuł wyrównany do lewej
+        fill(NSColor(white: 0.96, alpha: 1), CGRect(x: 0, y: 0, width: fW, height: fH))
+        let big = nums.first ?? String(main.prefix(1)).uppercased()
+        let bigAttr = NSAttributedString(string: big, attributes: [.font: font(sans, 1000, bold: true), .foregroundColor: ns(0.85, 0.92)])
+        let bs = bigAttr.size(); bigAttr.draw(at: CGPoint(x: fW - bs.width * 0.80, y: -bs.height * 0.14))
+        fill(NSColor(white: 0.05, alpha: 1), CGRect(x: 70, y: fH - 160, width: fW - 140, height: 26)); fill(NSColor(white: 0.05, alpha: 1), CGRect(x: 70, y: 90, width: fW - 140, height: 12))
+        text(main, sans, 130, bold: true, NSColor(white: 0.05, alpha: 1), in: CGRect(x: 70, y: fH * 0.46, width: fW * 0.78, height: fH * 0.44 - 150), align: .left, valign: 1, lineGap: 0.0)
+        if !author.isEmpty { text(author, sans, 50, NSColor(white: 0.05, alpha: 1), kern: 2, in: CGRect(x: 70, y: 130, width: fW - 140, height: 140), align: .left, valign: -1, upper: true) }
+    case 11:  // Kosmos: gwiazdy, konstelacja i planeta z pierścieniem
+        background(ns(0.70, 0.22, alt: true), ns(0.80, 0.12), NSColor(white: 0.02, alpha: 1))
+        var rng = SeededRNG(seed: h &+ 11)
+        for _ in 0..<170 { let r = 0.6 + CGFloat(rng.unit()) * 2.6; ctx.setFillColor(NSColor(white: 1, alpha: 0.25 + CGFloat(rng.unit()) * 0.7).cgColor); ctx.fillEllipse(in: CGRect(x: CGFloat(rng.unit()) * fW, y: CGFloat(rng.unit()) * fH, width: r, height: r)) }
+        var pts: [CGPoint] = []; for i in 0..<7 { pts.append(CGPoint(x: 120 + CGFloat(i) * 120 + CGFloat(rng.unit()) * 40, y: fH * 0.70 + CGFloat(rng.unit()) * 220)) }
+        ctx.setStrokeColor(NSColor(white: 1, alpha: 0.45).cgColor); ctx.setLineWidth(1.6); ctx.move(to: pts[0]); for p in pts.dropFirst() { ctx.addLine(to: p) }; ctx.strokePath()
+        for p in pts { ctx.setFillColor(NSColor.white.cgColor); ctx.fillEllipse(in: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14)); ctx.setFillColor(NSColor(white: 1, alpha: 0.18).cgColor); ctx.fillEllipse(in: CGRect(x: p.x - 22, y: p.y - 22, width: 44, height: 44)) }
+        let pc = CGPoint(x: fW * 0.62, y: fH * 0.34), pr: CGFloat = 130
+        ctx.saveGState(); ctx.addEllipse(in: CGRect(x: pc.x - pr, y: pc.y - pr, width: pr * 2, height: pr * 2)); ctx.clip()
+        ctx.drawRadialGradient(grad([ns(0.5, 1.0, alt: true), ns(0.8, 0.45), ns(0.9, 0.12)], [0, 0.6, 1]), startCenter: CGPoint(x: pc.x - 45, y: pc.y + 50), startRadius: 8, endCenter: pc, endRadius: pr * 1.15, options: .drawsAfterEndLocation); ctx.restoreGState()
+        ctx.saveGState(); ctx.translateBy(x: pc.x, y: pc.y); ctx.rotate(by: -0.35); ctx.setStrokeColor(NSColor(white: 1, alpha: 0.55).cgColor); ctx.setLineWidth(7); ctx.strokeEllipse(in: CGRect(x: -pr * 1.9, y: -pr * 0.42, width: pr * 3.8, height: pr * 0.84)); ctx.restoreGState()
+        text(main, serif, 96, .white, kern: 10, in: CGRect(x: 100, y: fH * 0.48 - 40, width: fW - 200, height: 260), align: .left, upper: true)
+        if !author.isEmpty { text(author, sans, 42, NSColor(white: 1, alpha: 0.8), kern: 12, in: CGRect(x: 100, y: 100, width: fW - 200, height: 100), align: .left, valign: -1, upper: true) }
+    case 12:  // Topograficzna: warstwice jak na mapie i biała etykieta z tytułem
+        fill(ns(0.10, 0.96), CGRect(x: 0, y: 0, width: fW, height: fH))
+        var rng = SeededRNG(seed: h &+ 12)
+        let cx = fW * (0.3 + CGFloat(rng.unit()) * 0.4), cy = fH * (0.5 + CGFloat(rng.unit()) * 0.25)
+        let n1 = 2 + Int(rng.next() % 3), n2 = 3 + Int(rng.next() % 4), ph1 = CGFloat(rng.unit()) * 6.28, ph2 = CGFloat(rng.unit()) * 6.28
+        for k in 1...34 {
+            let base = CGFloat(k) * 34, amp = 6 + CGFloat(k) * 1.5
+            let path = CGMutablePath()
+            for i in 0...180 {
+                let t = CGFloat(i) / 180 * 2 * .pi
+                let r = base + sin(t * CGFloat(n1) + ph1) * amp + sin(t * CGFloat(n2) + ph2) * amp * 0.5
+                let p = CGPoint(x: cx + cos(t) * r, y: cy + sin(t) * r * 1.15)
+                if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+            }
+            path.closeSubpath()
+            ctx.addPath(path); ctx.setStrokeColor((k % 5 == 0 ? ns(0.85, 0.55) : ns(0.55, 0.62, 0.7)).cgColor); ctx.setLineWidth(k % 5 == 0 ? 3.4 : 1.6); ctx.strokePath()
+        }
+        let card = CGRect(x: 90, y: 130, width: fW - 180, height: 360)
+        fill(.white, card); ctx.setStrokeColor(NSColor(white: 0.08, alpha: 1).cgColor); ctx.setLineWidth(5); ctx.stroke(card)
+        text(main, display, 100, bold: true, NSColor(white: 0.08, alpha: 1), in: card.insetBy(dx: 36, dy: 70).offsetBy(dx: 0, dy: 20), align: .left, valign: 0, lineGap: 0.02)
+        if !author.isEmpty { text(author, sans, 38, NSColor(white: 0.25, alpha: 1), kern: 6, in: CGRect(x: card.minX + 36, y: card.minY + 18, width: card.width - 72, height: 50), align: .left, valign: -1, upper: true) }
+    case 13:  // Retro lata 70.: koncentryczne tęczowe łuki z rogu, tytuł u dołu po prawej
+        fill(NSColor(red: 0.98, green: 0.93, blue: 0.80, alpha: 1), CGRect(x: 0, y: 0, width: fW, height: fH))
+        let cols = [ns(0.85, 0.92), ns(0.80, 0.95, alt: true), ns(0.55, 0.98), ns(0.75, 0.80, alt: true), ns(0.90, 0.62), ns(0.50, 0.40)]
+        for (i, c) in cols.enumerated().reversed() {
+            let r = CGFloat(i + 1) * 190
+            ctx.setFillColor(c.cgColor); ctx.fillEllipse(in: CGRect(x: -r, y: fH * 0.62 - r, width: r * 2, height: r * 2))
+        }
+        fill(NSColor(red: 0.98, green: 0.93, blue: 0.80, alpha: 1), CGRect(x: 0, y: 0, width: fW, height: fH * 0.36))
+        text(main, serif.isEmpty ? display : display, 118, bold: true, ns(0.8, 0.30), in: CGRect(x: 80, y: 160, width: fW - 160, height: fH * 0.36 - 190), align: .right, valign: 1, lineGap: 0.0)
+        if !author.isEmpty { text(author, sans, 46, ns(0.7, 0.35), kern: 8, in: CGRect(x: 80, y: 70, width: fW - 160, height: 80), align: .right, valign: -1, upper: true) }
+    case 14:  // Maszynopis: postarzony papier, linie, czcionka maszynowa, zaciemnione paski i pieczęć
+        background(NSColor(red: 0.90, green: 0.84, blue: 0.68, alpha: 1), NSColor(red: 0.86, green: 0.78, blue: 0.60, alpha: 1), NSColor(red: 0.80, green: 0.70, blue: 0.50, alpha: 1)); vignette(0.3)
+        var rng = SeededRNG(seed: h &+ 14)
+        ctx.setStrokeColor(NSColor(red: 0.3, green: 0.4, blue: 0.7, alpha: 0.28).cgColor); ctx.setLineWidth(2)
+        var ly: CGFloat = 120; while ly < fH - 60 { ctx.move(to: CGPoint(x: 0, y: ly)); ctx.addLine(to: CGPoint(x: fW, y: ly)); ctx.strokePath(); ly += 52 }
+        line(NSColor(red: 0.8, green: 0.2, blue: 0.2, alpha: 0.45), 3, 130, 0, 130, fH)
+        text(main, typewriter, 90, bold: true, NSColor(white: 0.12, alpha: 0.92), in: CGRect(x: 170, y: fH * 0.50, width: fW - 260, height: fH * 0.34), align: .left, valign: 1, lineGap: 0.12, upper: true)
+        for i in 0..<4 { let w = 280 + CGFloat(rng.unit()) * 360; fill(NSColor(white: 0.06, alpha: 0.9), CGRect(x: 170, y: fH * 0.46 - CGFloat(i) * 52, width: w, height: 30)) }
+        if !author.isEmpty { text(author, typewriter, 44, NSColor(white: 0.15, alpha: 0.9), kern: 4, in: CGRect(x: 170, y: fH - 230, width: fW - 260, height: 100), align: .left, valign: 1, upper: true) }
+        ctx.saveGState(); ctx.translateBy(x: fW - 280, y: 250); ctx.rotate(by: -0.28)
+        ctx.setStrokeColor(NSColor(red: 0.75, green: 0.1, blue: 0.1, alpha: 0.78).cgColor); ctx.setLineWidth(8); ctx.strokeEllipse(in: CGRect(x: -150, y: -150, width: 300, height: 300)); ctx.setLineWidth(3); ctx.strokeEllipse(in: CGRect(x: -132, y: -132, width: 264, height: 264))
+        text(volume.isEmpty ? "ARCHIWUM" : volume, typewriter, 54, bold: true, NSColor(red: 0.75, green: 0.1, blue: 0.1, alpha: 0.8), kern: 6, in: CGRect(x: -110, y: -40, width: 220, height: 80))
+        ctx.restoreGState()
     default:  // Wielka Litera: ogromna kontur-inicjał, tytuł małymi kapitalikami przy dole
         background(ns(0.60, 0.40), ns(0.65, 0.30, alt: true), ns(0.70, 0.14))
         let letter = String(main.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased()
@@ -229,8 +339,26 @@ func typographicCover(title raw: String, author authorOverride: String? = nil, t
         if !volume.isEmpty { text(volume, sans, 38, NSColor(white: 1, alpha: 0.8), kern: 10, in: CGRect(x: 120, y: 100, width: fW - 240, height: 60), align: .left, valign: -1) }
     }
     NSGraphicsContext.restoreGraphicsState()
-    // delikatne ziarno papieru na całości
+    // nakładka-tekstura (wybierana z nazwy): ziarno, półton, płótno, włókna, rysy, brak
     var rng = SeededRNG(seed: h)
+    ctx.saveGState()
+    switch texture {
+    case 1:   // półton: regularna siatka kropek
+        ctx.setFillColor(CGColor(gray: 0, alpha: 0.05)); var y: CGFloat = 0; var row = 0
+        while y < fH { var x: CGFloat = row % 2 == 0 ? 0 : 8; while x < fW { ctx.fillEllipse(in: CGRect(x: x, y: y, width: 4.2, height: 4.2)); x += 16 }; y += 8; row += 1 }
+    case 2:   // płótno: skrzyżowane cienkie linie
+        ctx.setLineWidth(1); ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.045)); var p: CGFloat = 0
+        while p < fW { ctx.move(to: CGPoint(x: p, y: 0)); ctx.addLine(to: CGPoint(x: p, y: fH)); p += 5 }; p = 0
+        while p < fH { ctx.move(to: CGPoint(x: 0, y: p)); ctx.addLine(to: CGPoint(x: fW, y: p)); p += 5 }; ctx.strokePath()
+    case 3:   // włókna papieru: krótkie losowe kreski
+        ctx.setLineWidth(1); for _ in 0..<2600 { let x = CGFloat(rng.unit()) * fW, y = CGFloat(rng.unit()) * fH, a = CGFloat(rng.unit()) * 6.28, l = 6 + CGFloat(rng.unit()) * 16
+            ctx.setStrokeColor(CGColor(gray: rng.unit() > 0.5 ? 1 : 0, alpha: 0.06)); ctx.move(to: CGPoint(x: x, y: y)); ctx.addLine(to: CGPoint(x: x + cos(a) * l, y: y + sin(a) * l)); ctx.strokePath() }
+    case 4:   // rysy i zagniecenia
+        ctx.setLineWidth(1.4); for _ in 0..<26 { let x = CGFloat(rng.unit()) * fW, y = CGFloat(rng.unit()) * fH, a = CGFloat(rng.unit()) * 3.14, l = 80 + CGFloat(rng.unit()) * 300
+            ctx.setStrokeColor(CGColor(gray: rng.unit() > 0.4 ? 1 : 0, alpha: 0.10)); ctx.move(to: CGPoint(x: x, y: y)); ctx.addLine(to: CGPoint(x: x + cos(a) * l, y: y + sin(a) * l)); ctx.strokePath() }
+    default: break
+    }
+    ctx.restoreGState()
     for _ in 0..<(W * H / 160) {
         ctx.setFillColor(CGColor(gray: rng.unit() > 0.5 ? 1 : 0, alpha: 0.03)); ctx.fill(CGRect(x: CGFloat(rng.unit()) * fW, y: CGFloat(rng.unit()) * fH, width: 1.4, height: 1.4))
     }
@@ -281,4 +409,44 @@ extension Library {
             }
         }
     }
+}
+
+let hiddenFolderID = "__hidden_folder__"
+
+/// Okładka „folderu” z ukrytymi pozycjami 18+: ciemna teczka z kłódką, liczba pozycji i napis Pokaż/Ukryj.
+func hiddenFolderCover(count: Int, shown: Bool) -> CGImage {
+    let W = 1000, H = 1450
+    let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let fW = CGFloat(W), fH = CGFloat(H), cs = CGColorSpaceCreateDeviceRGB()
+    let accent = shown ? NSColor(red: 0.42, green: 0.85, blue: 0.62, alpha: 1) : NSColor(red: 0.93, green: 0.74, blue: 0.40, alpha: 1)
+    ctx.drawLinearGradient(CGGradient(colorsSpace: cs, colors: [NSColor(white: 0.20, alpha: 1).cgColor, NSColor(white: 0.07, alpha: 1).cgColor] as CFArray, locations: [0, 1])!, start: CGPoint(x: 0, y: fH), end: .zero, options: [])
+    ctx.setStrokeColor(accent.withAlphaComponent(0.5).cgColor); ctx.setLineWidth(4); ctx.stroke(CGRect(x: 60, y: 60, width: fW - 120, height: fH - 120))
+    // teczka: korpus z zakładką
+    let body = CGRect(x: 170, y: 640, width: fW - 340, height: 420), tab = CGRect(x: 170, y: 1060, width: 270, height: 60)
+    ctx.setFillColor(NSColor(white: 0.30, alpha: 1).cgColor); ctx.addPath(CGPath(roundedRect: tab, cornerWidth: 22, cornerHeight: 22, transform: nil)); ctx.fillPath()
+    ctx.addPath(CGPath(roundedRect: body, cornerWidth: 34, cornerHeight: 34, transform: nil)); ctx.clip()
+    ctx.drawLinearGradient(CGGradient(colorsSpace: cs, colors: [NSColor(white: 0.42, alpha: 1).cgColor, NSColor(white: 0.26, alpha: 1).cgColor] as CFArray, locations: [0, 1])!, start: CGPoint(x: 0, y: body.maxY), end: CGPoint(x: 0, y: body.minY), options: [])
+    ctx.resetClip()
+    ctx.addPath(CGPath(roundedRect: body, cornerWidth: 34, cornerHeight: 34, transform: nil)); ctx.setStrokeColor(accent.withAlphaComponent(0.8).cgColor); ctx.setLineWidth(5); ctx.strokePath()
+    // kłódka (zamknięta lub otwarta)
+    let lc = CGPoint(x: fW / 2, y: body.midY - 10), lw: CGFloat = 150, lh: CGFloat = 120
+    ctx.setStrokeColor(accent.cgColor); ctx.setLineWidth(20); ctx.setLineCap(.round)
+    let sx = lc.x - 48, sy = lc.y + lh / 2
+    ctx.move(to: CGPoint(x: sx, y: sy)); ctx.addLine(to: CGPoint(x: sx, y: sy + 38 + (shown ? 14 : 0))); ctx.addArc(center: CGPoint(x: lc.x, y: sy + 38 + (shown ? 14 : 0)), radius: 48, startAngle: .pi, endAngle: 0, clockwise: true)
+    ctx.addLine(to: CGPoint(x: lc.x + 48, y: sy + (shown ? 30 : 0))); ctx.strokePath()
+    ctx.setFillColor(accent.cgColor); ctx.addPath(CGPath(roundedRect: CGRect(x: lc.x - lw / 2, y: lc.y - lh / 2, width: lw, height: lh), cornerWidth: 20, cornerHeight: 20, transform: nil)); ctx.fillPath()
+    ctx.setFillColor(NSColor(white: 0.12, alpha: 1).cgColor); ctx.fillEllipse(in: CGRect(x: lc.x - 12, y: lc.y - 4, width: 24, height: 24)); ctx.fill(CGRect(x: lc.x - 5, y: lc.y - 30, width: 10, height: 30))
+    NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+    func text(_ s: String, size: CGFloat, weight: NSFont.Weight, color: NSColor, kern: CGFloat, y: CGFloat, h: CGFloat) {
+        let para = NSMutableParagraphStyle(); para.alignment = .center
+        let a = NSAttributedString(string: s, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color, .paragraphStyle: para, .kern: kern])
+        a.draw(in: CGRect(x: 80, y: y, width: fW - 160, height: h))
+    }
+    text("UKRYTE POZYCJE", size: 84, weight: .heavy, color: .white, kern: 6, y: 440, h: 110)
+    text(count == 1 ? "1 pozycja" : "\(count) pozycji", size: 46, weight: .regular, color: NSColor(white: 1, alpha: 0.65), kern: 4, y: 360, h: 70)
+    let pill = CGRect(x: fW / 2 - 190, y: 170, width: 380, height: 110)
+    ctx.addPath(CGPath(roundedRect: pill, cornerWidth: 55, cornerHeight: 55, transform: nil)); ctx.setFillColor(accent.cgColor); ctx.fillPath()
+    text(shown ? "UKRYJ" : "POKAŻ", size: 60, weight: .heavy, color: NSColor(white: 0.1, alpha: 1), kern: 10, y: 190, h: 80)
+    NSGraphicsContext.restoreGraphicsState()
+    return ctx.makeImage()!
 }

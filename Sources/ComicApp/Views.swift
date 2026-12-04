@@ -294,17 +294,33 @@ struct ContentView: View {
         }
         if let out = env["COMIC_COVER_SHEET"] {     // arkusz okładek typograficznych: 9 układów × różne tytuły (geny z nazwy zmieniają czcionki, gradient i obrys)
             let titles = ["J.R.R. Tolkien - Władca Pierścieni - 1 - Drużyna Pierścienia - 1", "Stanisław Lem - Solaris", "Frank Herbert - Diuna", "Isaac Asimov - Fundacja i Imperium", "Terry Pratchett - Kolor magii", "Andrzej Sapkowski - Ostatnie życzenie",
-                          "Philip K. Dick - Ubik", "Ursula K. Le Guin - Ziemiomorze", "Neal Stephenson - Zamieć"]
-            let w = 300, h = 435
-            let sheet = CGContext(data: nil, width: w * 3, height: h * 3, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-            let tpls = env["COMIC_COVER_AUTO"] != nil ? [Int?](repeating: nil, count: 9) : (0..<9).map { Optional($0) }
-            for i in 0..<9 { sheet.draw(typographicCover(title: titles[i], template: tpls[i]), in: CGRect(x: (i % 3) * w, y: (2 - i / 3) * h, width: w, height: h)) }
+                          "Philip K. Dick - Ubik", "Ursula K. Le Guin - Ziemiomorze", "Neal Stephenson - Zamieć", "William Gibson - Neuromancer", "Bram Stoker - Dracula", "Dmitry Glukhovsky - Metro 2033", "Stephen King - Lśnienie", "Mary Shelley - Frankenstein", "Jules Verne - Podróż do wnętrza Ziemi"]
+            let w = 240, h = 348
+            let sheet = CGContext(data: nil, width: w * 5, height: h * 3, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            let tpls = env["COMIC_COVER_AUTO"] != nil ? [Int?](repeating: nil, count: 15) : (0..<15).map { Optional($0) }
+            for i in 0..<15 { sheet.draw(typographicCover(title: titles[i], template: tpls[i]), in: CGRect(x: (i % 5) * w, y: (2 - i / 5) * h, width: w, height: h)) }
+            if let img = sheet.makeImage(), let d = CGImageDestinationCreateWithURL(URL(fileURLWithPath: out) as CFURL, UTType.png.identifier as CFString, 1, nil) { CGImageDestinationAddImage(d, img, nil); CGImageDestinationFinalize(d) }
+            NSApp.terminate(nil); return
+        }
+        if let out = env["COMIC_SPINE_SHEET"] {     // próbnik grzbietów: 14 losowych stylów obok siebie
+            let names = ["Władca Pierścieni", "Solaris", "Diuna", "Fundacja i Imperium", "Kolor magii", "Ostatnie życzenie", "Ubik", "Ziemiomorze", "Zamieć", "Neuromancer", "Hobbit", "Lśnienie", "Dracula", "Metro 2033"]
+            let colors: [NSColor] = [.systemBlue, .systemRed, .systemGreen, .systemOrange, .systemPurple, .systemTeal, .systemPink, .brown, .darkGray, .systemIndigo, .systemYellow, .systemMint, .black, .systemCyan]
+            let w = 96, h = 1160
+            let sheet = CGContext(data: nil, width: (w + 12) * 14, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            sheet.setFillColor(NSColor(white: 0.5, alpha: 1).cgColor); sheet.fill(CGRect(x: 0, y: 0, width: (w + 12) * 14, height: h))
+            for i in 0..<14 { sheet.draw(ComicBook3D.spineImage(title: names[i], color: colors[i], seed: stableHash(names[i])), in: CGRect(x: 6 + i * (w + 12), y: 0, width: w, height: h)) }
             if let img = sheet.makeImage(), let d = CGImageDestinationCreateWithURL(URL(fileURLWithPath: out) as CFURL, UTType.png.identifier as CFString, 1, nil) { CGImageDestinationAddImage(d, img, nil); CGImageDestinationFinalize(d) }
             NSApp.terminate(nil); return
         }
         if let t = env["COMIC_COVER_TEST"], let out = env["COMIC_COVER_OUT"] {   // podgląd okładki typograficznej
             let cg = typographicCover(title: t)
             if let d = CGImageDestinationCreateWithURL(URL(fileURLWithPath: out) as CFURL, UTType.png.identifier as CFString, 1, nil) { CGImageDestinationAddImage(d, cg, nil); CGImageDestinationFinalize(d) }
+            NSApp.terminate(nil); return
+        }
+        if let out = env["COMIC_FOLDER_COVER"] {    // podgląd kafelka „Ukryte pozycje” w obu stanach
+            let sheet = CGContext(data: nil, width: 1000, height: 725, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            sheet.draw(hiddenFolderCover(count: 33, shown: false), in: CGRect(x: 0, y: 0, width: 500, height: 725)); sheet.draw(hiddenFolderCover(count: 33, shown: true), in: CGRect(x: 500, y: 0, width: 500, height: 725))
+            if let img = sheet.makeImage(), let d = CGImageDestinationCreateWithURL(URL(fileURLWithPath: out) as CFURL, UTType.png.identifier as CFString, 1, nil) { CGImageDestinationAddImage(d, img, nil); CGImageDestinationFinalize(d) }
             NSApp.terminate(nil); return
         }
         if env["COMIC_VAULT_TEST"] != nil { Vault.selfTest(); NSApp.terminate(nil); return }
@@ -915,7 +931,7 @@ struct RecentMenu: View {
     var body: some View {
         Menu {
             if lib.recents.isEmpty { Text("Brak historii") }
-            ForEach(lib.recents.prefix(15)) { r in
+            ForEach(lib.recents.filter { $0.adult != true || lib.hiddenShown }.prefix(15)) { r in
                 Button {
                     openRecent(r, model: model, reader: reader)
                 } label: {

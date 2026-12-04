@@ -51,16 +51,17 @@ enum ComicBook3D {
     }
 
     /// Krawędź bloku kartek: drobne, nieregularne prążki (kartki) na kremowym tle, lekko zażółcone przy brzegach.
-    static func pageEdgeImage(horizontal: Bool) -> CGImage {
+    static func pageEdgeImage(horizontal: Bool, base: NSColor = NSColor(red: 0.93, green: 0.89, blue: 0.79, alpha: 1), gilded: Bool = false) -> CGImage {
         let w = horizontal ? 8 : 256, h = horizontal ? 256 : 8     // prążki biegną równolegle do okładek
         let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.setFillColor(CGColor(red: 0.93, green: 0.89, blue: 0.79, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.setFillColor(base.cgColor); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         var rng = SeededRNG(seed: 77)
         let n = 256
         for i in 0..<n {
             let t = CGFloat(i) / CGFloat(n)
             let shade = 0.80 + 0.17 * CGFloat(rng.unit())
-            let c = CGColor(red: shade * 1.0, green: shade * 0.96, blue: shade * 0.86, alpha: 0.55 + CGFloat(rng.unit()) * 0.3)
+            let bc = base.usingColorSpace(.sRGB) ?? base
+            let c = gilded ? CGColor(red: 0.95 * shade, green: 0.80 * shade, blue: 0.40 * shade, alpha: 0.5 + CGFloat(rng.unit()) * 0.3) : CGColor(red: bc.redComponent * shade * 1.05, green: bc.greenComponent * shade * 1.02, blue: bc.blueComponent * shade * 1.0, alpha: 0.55 + CGFloat(rng.unit()) * 0.3)
             ctx.setFillColor(c)
             if horizontal { ctx.fill(CGRect(x: 0, y: t * CGFloat(h), width: CGFloat(w), height: 0.9)) } else { ctx.fill(CGRect(x: t * CGFloat(w), y: 0, width: 0.9, height: CGFloat(h))) }
         }
@@ -153,8 +154,15 @@ enum ComicBook3D {
         // blok kartek
         let bt = T - 2 * ct
         let block = SCNBox(width: W - 0.012, height: H - 0.012, length: bt, chamferRadius: 0)
-        let vEdge = pbr(pageEdgeImage(horizontal: false), roughness: 0.9)      // prawa krawędź (prążki pionowe)
-        let hEdge = pbr(pageEdgeImage(horizontal: true), roughness: 0.9)       // góra/dół
+        // odmiana krawędzi z hasha: kremowa, biała, pożółkła, złocona, barwiona na czerwono lub niebiesko
+        var er = SeededRNG(seed: UInt64(bitPattern: Int64(seed)) &+ 515)
+        let variant = Int(er.next() % 8)
+        let edgeBase: NSColor = [NSColor(red: 0.93, green: 0.89, blue: 0.79, alpha: 1), NSColor(red: 0.96, green: 0.95, blue: 0.92, alpha: 1), NSColor(red: 0.88, green: 0.80, blue: 0.58, alpha: 1),
+                                 NSColor(red: 0.93, green: 0.89, blue: 0.79, alpha: 1), NSColor(red: 0.62, green: 0.14, blue: 0.14, alpha: 1), NSColor(red: 0.16, green: 0.26, blue: 0.52, alpha: 1)][min(variant, 5)]
+        let gilded = variant == 3
+        let vEdge = pbr(pageEdgeImage(horizontal: false, base: edgeBase, gilded: gilded), roughness: gilded ? 0.35 : 0.9)      // prawa krawędź (prążki pionowe)
+        let hEdge = pbr(pageEdgeImage(horizontal: true, base: edgeBase, gilded: gilded), roughness: gilded ? 0.35 : 0.9)       // góra/dół
+        if gilded { vEdge.metalness.contents = 0.85; hEdge.metalness.contents = 0.85 }
         let paper = pbr(NSColor(red: 0.93, green: 0.89, blue: 0.80, alpha: 1), roughness: 0.9)
         block.materials = [paper, vEdge, paper, paper, hEdge, hEdge]
         add(block, SCNVector3(-0.004 + (CGFloat(rr.unit()) - 0.5) * 0.006, (CGFloat(rr.unit()) - 0.5) * 0.008, 0))
@@ -162,7 +170,7 @@ enum ComicBook3D {
         let spine = SCNBox(width: 0.012, height: H, length: T, chamferRadius: 0.004)
         let base = dominantColor(cover)
         let sm = pbr(base.blended(withFraction: 0.25, of: .black) ?? base, roughness: 0.4)
-        let label = pbr(spineImage(title: title, color: base), roughness: 0.4)       // lewa ściana = grzbiet z tytułem
+        let label = pbr(spineImage(title: title, color: base, seed: seed), roughness: 0.4)       // lewa ściana = grzbiet z tytułem
         spine.materials = [sm, sm, sm, label, sm, sm]
         add(spine, SCNVector3(-W / 2 + 0.002, 0, 0))
         for y in [-0.66, 0.66] as [CGFloat] {
@@ -170,6 +178,13 @@ enum ComicBook3D {
             let sm2 = pbr(NSColor(white: 0.78, alpha: 1), roughness: 0.28, metalness: 1)
             st.materials = [sm2, sm2, sm2, sm2, sm2, sm2]
             add(st, SCNVector3(-W / 2 - 0.0048, y, 0))
+        }
+        if er.next() % 3 == 0 {                                              // wstążka-zakładka wystająca z dołu bloku
+            let rb = SCNBox(width: 0.016, height: 0.20, length: 0.004, chamferRadius: 0)
+            let rc = NSColor(hue: CGFloat(er.unit()), saturation: 0.75, brightness: 0.78, alpha: 1)
+            let rm = pbr(rc, roughness: 0.45); rb.materials = [rm, rm, rm, rm, rm, rm]
+            let rn = SCNNode(geometry: rb); rn.name = name; rn.position = SCNVector3(-0.12 + CGFloat(er.unit()) * 0.1, -H / 2 - 0.085, 0.004); rn.eulerAngles = SCNVector3(0, 0, (CGFloat(er.unit()) - 0.5) * 0.12)
+            body.addChildNode(rn)
         }
         return root
     }
@@ -191,32 +206,77 @@ enum ComicBook3D {
         return NSColor(red: top.r / top.w, green: top.g / top.w, blue: top.b / top.w, alpha: 1)
     }
 
-    /// Tekstura grzbietu: kolor dominujący z lekkim cieniowaniem walca, pasy u góry i dołu oraz tytuł (pionowo, z wielokropkiem).
-    static func spineImage(title: String, color: NSColor) -> CGImage {
+    /// Tekstura grzbietu: sześć stylów (klasyczny, blok z godłem, złota folia, dwa kolory, etykieta biblioteczna, godło u dołu),
+    /// losowa czcionka z pełnej palety (niezależna od okładki) i kolor tuszu dopasowany do tła. Tytuł czytany z góry na dół.
+    static func spineImage(title: String, color: NSColor, seed: Int) -> CGImage {
         let w = 96, h = 1160                                              // proporcje 0,12 : 1,45
+        let fw = CGFloat(w), fh = CGFloat(h)
+        var rng = SeededRNG(seed: UInt64(bitPattern: Int64(seed)) &+ 31)
+        let style = Int(rng.next() % 6)
+        let fam = CoverFonts.spine[Int(rng.next() % UInt64(CoverFonts.spine.count))]
+        let bold = rng.unit() > 0.35
         let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        let c = color.usingColorSpace(.sRGB) ?? color
-        ctx.setFillColor(c.cgColor); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-        let lum = 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent
-        let ink: NSColor = lum > 0.55 ? NSColor(white: 0.08, alpha: 1) : NSColor(white: 0.97, alpha: 1)
-        // pasy ozdobne (kolor tekstu, półprzezroczysty)
-        ctx.setFillColor(ink.withAlphaComponent(0.55).cgColor)
-        for y in [CGFloat(h) - 34, CGFloat(h) - 48, 34, 48] { ctx.fill(CGRect(x: 0, y: y - 4, width: CGFloat(w), height: 4)) }
-        // tytuł: czytany z góry na dół
-        let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingTail; para.alignment = .left
-        let text = NSAttributedString(string: title.isEmpty ? "Komiks" : title, attributes: [
-            .font: NSFont.systemFont(ofSize: 62, weight: .heavy), .foregroundColor: ink, .paragraphStyle: para])
-        ctx.saveGState()
-        ctx.translateBy(x: 0, y: CGFloat(h)); ctx.rotate(by: -.pi / 2)    // oś x biegnie teraz w dół grzbietu
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-        let size = text.size()
-        text.draw(in: CGRect(x: 110, y: (CGFloat(w) - size.height) / 2 - 2, width: CGFloat(h) - 220, height: size.height + 4))
-        NSGraphicsContext.restoreGraphicsState()
-        ctx.restoreGState()
+        let c = (color.usingColorSpace(.sRGB) ?? color)
+        let dark = c.blended(withFraction: 0.45, of: .black) ?? c
+        let gold = NSColor(red: 0.93, green: 0.80, blue: 0.45, alpha: 1)
+        func lum(_ x: NSColor) -> CGFloat { let y = x.usingColorSpace(.sRGB) ?? x; return 0.299 * y.redComponent + 0.587 * y.greenComponent + 0.114 * y.blueComponent }
+        func ink(on bg: NSColor) -> NSColor { lum(bg) > 0.55 ? NSColor(white: 0.08, alpha: 1) : NSColor(white: 0.97, alpha: 1) }
+        func fill(_ col: NSColor, _ r: CGRect) { ctx.setFillColor(col.cgColor); ctx.fill(r) }
+        func band(_ y: CGFloat, _ t: CGFloat, _ col: NSColor) { fill(col, CGRect(x: 0, y: y, width: fw, height: t)) }
+        func label(_ s: String, in r: CGRect, col: NSColor, size: CGFloat) {     // tytuł obrócony: czytany z góry na dół, wpisany w prostokąt r (współrzędne grzbietu)
+            ctx.saveGState(); ctx.translateBy(x: r.minX, y: r.maxY); ctx.rotate(by: -.pi / 2)
+            NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingTail; para.alignment = .left
+            var fs = size; var attr = NSAttributedString()
+            while fs > 18 {
+                let f = NSFontManager.shared.font(withFamily: fam, traits: bold ? .boldFontMask : [], weight: bold ? 9 : 5, size: fs) ?? NSFont.systemFont(ofSize: fs, weight: .bold)
+                attr = NSAttributedString(string: s, attributes: [.font: f, .foregroundColor: col, .paragraphStyle: para])
+                if attr.size().height <= r.width { break }; fs -= 3                 // wysokość znaków musi mieścić się w szerokości grzbietu
+            }
+            let sz = attr.size()
+            attr.draw(in: CGRect(x: 0, y: (r.width - sz.height) / 2, width: r.height, height: sz.height + 2))
+            NSGraphicsContext.restoreGraphicsState(); ctx.restoreGState()
+        }
+        let t = title.isEmpty ? "Komiks" : title
+        switch style {
+        case 0:   // klasyczny: kolor, dwa pasy u góry i dołu
+            fill(c, CGRect(x: 0, y: 0, width: fw, height: fh)); let k = ink(on: c)
+            for y in [fh - 34, fh - 50, 34, 50] { band(y - 3, 4, k.withAlphaComponent(0.6)) }
+            label(t, in: CGRect(x: 0, y: 110, width: fw, height: fh - 220), col: k, size: 62)
+        case 1:   // blok z godłem u góry
+            fill(c, CGRect(x: 0, y: 0, width: fw, height: fh)); fill(dark, CGRect(x: 0, y: fh - 230, width: fw, height: 230)); let k = ink(on: c), kd = ink(on: dark)
+            ctx.setStrokeColor(kd.withAlphaComponent(0.85).cgColor); ctx.setLineWidth(4); ctx.strokeEllipse(in: CGRect(x: 16, y: fh - 160, width: fw - 32, height: fw - 32))
+            let letter = String(t.prefix(1)).uppercased()
+            let la = NSAttributedString(string: letter, attributes: [.font: NSFont.systemFont(ofSize: 44, weight: .heavy), .foregroundColor: kd])
+            NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            la.draw(at: CGPoint(x: (fw - la.size().width) / 2, y: fh - 160 + (fw - 32 - la.size().height) / 2 + 6)); NSGraphicsContext.restoreGraphicsState()
+            label(t, in: CGRect(x: 0, y: 40, width: fw, height: fh - 290), col: k, size: 64)
+        case 2:   // złota folia na przyciemnionym tle, szerokie pasy i romby
+            fill(dark.blended(withFraction: 0.3, of: .black) ?? dark, CGRect(x: 0, y: 0, width: fw, height: fh))
+            for y in [fh - 30, 30] { band(y - 8, 12, gold) }
+            ctx.setFillColor(gold.cgColor); for y in [fh - 96, 96] { ctx.saveGState(); ctx.translateBy(x: fw / 2, y: y); ctx.rotate(by: .pi / 4); ctx.fill(CGRect(x: -9, y: -9, width: 18, height: 18)); ctx.restoreGState() }
+            label(t, in: CGRect(x: 0, y: 150, width: fw, height: fh - 300), col: gold, size: 58)
+        case 3:   // dwa kolory: pas wzdłuż grzbietu
+            fill(c, CGRect(x: 0, y: 0, width: fw, height: fh)); fill(dark, CGRect(x: fw * 0.5, y: 0, width: fw * 0.5, height: fh)); let k = ink(on: dark)
+            label(t, in: CGRect(x: 0, y: 70, width: fw, height: fh - 140), col: lum(c) > 0.55 && lum(dark) > 0.55 ? .black : .white, size: 60)
+            band(fh - 44, 14, k.withAlphaComponent(0.55)); band(30, 14, k.withAlphaComponent(0.55))
+        case 4:   // etykieta biblioteczna: papierowy prostokąt z tytułem
+            fill(c, CGRect(x: 0, y: 0, width: fw, height: fh)); let paper = NSColor(red: 0.96, green: 0.93, blue: 0.84, alpha: 1)
+            fill(paper, CGRect(x: 10, y: 160, width: fw - 20, height: fh - 320)); ctx.setStrokeColor(NSColor(white: 0.15, alpha: 0.8).cgColor); ctx.setLineWidth(3); ctx.stroke(CGRect(x: 15, y: 165, width: fw - 30, height: fh - 330))
+            label(t, in: CGRect(x: 16, y: 190, width: fw - 32, height: fh - 380), col: NSColor(white: 0.1, alpha: 1), size: 52)
+            let k = ink(on: c); band(fh - 90, 5, k.withAlphaComponent(0.7)); band(85, 5, k.withAlphaComponent(0.7))
+        default:  // godło u dołu: tytuł u góry, okrąg z gwiazdką
+            fill(c, CGRect(x: 0, y: 0, width: fw, height: fh)); let k = ink(on: c)
+            label(t, in: CGRect(x: 0, y: 230, width: fw, height: fh - 270), col: k, size: 62)
+            ctx.setStrokeColor(k.withAlphaComponent(0.9).cgColor); ctx.setLineWidth(4); ctx.strokeEllipse(in: CGRect(x: 18, y: 70, width: fw - 36, height: fw - 36))
+            ctx.setFillColor(k.cgColor); ctx.saveGState(); ctx.translateBy(x: fw / 2, y: 70 + (fw - 36) / 2)
+            for i in 0..<5 { let a = CGFloat(i) * 2 * .pi / 5 - .pi / 2, a2 = a + .pi / 5; if i == 0 { ctx.move(to: CGPoint(x: cos(a) * 22, y: sin(a) * 22)) } else { ctx.addLine(to: CGPoint(x: cos(a) * 22, y: sin(a) * 22)) }; ctx.addLine(to: CGPoint(x: cos(a2) * 9, y: sin(a2) * 9)) }
+            ctx.closePath(); ctx.fillPath(); ctx.restoreGState()
+            band(fh - 36, 4, k.withAlphaComponent(0.6)); band(fh - 24, 4, k.withAlphaComponent(0.6))
+        }
         // cieniowanie walca: ciemniejsze brzegi
         let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [CGColor(gray: 0, alpha: 0.35), CGColor(gray: 0, alpha: 0), CGColor(gray: 0, alpha: 0.35)] as CFArray, locations: [0, 0.5, 1])!
-        ctx.drawLinearGradient(g, start: .zero, end: CGPoint(x: CGFloat(w), y: 0), options: [])
+        ctx.drawLinearGradient(g, start: .zero, end: CGPoint(x: fw, y: 0), options: [])
         return ctx.makeImage()!
     }
 

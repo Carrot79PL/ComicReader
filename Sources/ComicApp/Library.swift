@@ -20,6 +20,7 @@ struct RecentComic: Codable, Identifiable, Equatable {
 final class Library {
     static let shared = Library()
     private(set) var recents: [RecentComic] = []
+    var hiddenShown = false          // pozycje 18+ są w osobnym „folderze”; odsłonięte tylko do wyjścia z galerii lub zamknięcia programu
     private(set) var bookmarks: [String: [Int]] = [:]
 
     init() {
